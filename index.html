@@ -66,7 +66,7 @@
         <div class="foot" id="formatHint">Memeriksa format ekspor yang didukung perangkat…</div>
       </div>
     </section>
-    <div class="foot" style="margin-top:25px">CLIPKILAT AI · Prototype v0.2 · Dibuat untuk kreator Indonesia</div>
+    <div class="foot" style="margin-top:25px">CLIPKILAT AI · Prototype v0.3 · Dibuat untuk kreator Indonesia</div>
   </main>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
@@ -151,46 +151,128 @@
     const waitEvent=(target,name,timeout=10000)=>new Promise((resolve,reject)=>{const timer=setTimeout(()=>{cleanup();reject(new Error(`Timeout saat ${name}.`));},timeout);const done=()=>{cleanup();resolve();};const fail=()=>{cleanup();reject(new Error('Browser gagal memproses video.'));};function cleanup(){clearTimeout(timer);target.removeEventListener(name,done);target.removeEventListener('error',fail);}target.addEventListener(name,done,{once:true});target.addEventListener('error',fail,{once:true});});
     async function recordClip(clip,index,total){
       if(!HTMLCanvasElement.prototype.captureStream||!window.MediaRecorder)throw new Error('Browser ini belum mendukung ekspor video. Coba Google Chrome versi terbaru.');
-      const ratio=$('ratio').value;let w=720,h=1280;if(ratio==='square'){w=720;h=720;}else if(ratio==='original'){const scale=Math.min(1,1280/video.videoHeight,1280/video.videoWidth);w=Math.max(2,Math.round(video.videoWidth*scale/2)*2);h=Math.max(2,Math.round(video.videoHeight*scale/2)*2);}
-      const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;const ctx=canvas.getContext('2d',{alpha:false});
-      const canvasStream=canvas.captureStream(30);let audioStream=null;
+      const ratio=$('ratio').value;
+      let w=720,h=1280;
+      if(ratio==='square'){w=720;h=720;}
+      else if(ratio==='original'){
+        const scale=Math.min(1,1280/video.videoHeight,1280/video.videoWidth);
+        w=Math.max(2,Math.round(video.videoWidth*scale/2)*2);
+        h=Math.max(2,Math.round(video.videoHeight*scale/2)*2);
+      }
+      const canvas=document.createElement('canvas');
+      canvas.width=w;canvas.height=h;
+      const ctx=canvas.getContext('2d',{alpha:false});
+      if(!ctx)throw new Error('Browser tidak dapat membuat kanvas ekspor.');
+
+      const canvasStream=canvas.captureStream(24);
+      let audioStream=null,drawTimer=null,progressTimer=null;
       const capture=video.captureStream||video.mozCaptureStream;
       if(capture){try{audioStream=capture.call(video);}catch(e){audioStream=null;}}
       if(audioStream)audioStream.getAudioTracks().forEach(t=>canvasStream.addTrack(t));
-      const mime=chooseMime();if(!mime)throw new Error('Browser ini tidak mendukung ekspor MP4 maupun WebM. Coba Chrome versi terbaru.');
-      const chunks=[];let recorder=null;let recordedMime='';let recorderError=null;
-      for(const candidate of supportedMimeTypes()){
-        try{recorder=new MediaRecorder(canvasStream,{mimeType:candidate,videoBitsPerSecond:3500000});recordedMime=recorder.mimeType||candidate;break;}
-        catch(err){recorderError=err;}
+
+      const candidates=supportedMimeTypes();
+      if(!candidates.length)throw new Error('Browser ini tidak mendukung ekspor MP4 maupun WebM. Coba Chrome versi terbaru.');
+      const chunks=[];
+      let recorder=null,recordedMime='',recorderError=null;
+      for(const candidate of candidates){
+        try{
+          recorder=new MediaRecorder(canvasStream,{mimeType:candidate,videoBitsPerSecond:2500000});
+          recordedMime=recorder.mimeType||candidate;
+          break;
+        }catch(err){recorderError=err;}
       }
-      if(!recorder)throw new Error(`Perangkat tidak bisa memulai encoder MP4/WebM${recorderError?': '+recorderError.message:''}`);
-      const blobPromise=new Promise((resolve,reject)=>{recorder.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data);};recorder.onerror=()=>reject(new Error('Perekaman klip gagal.'));recorder.onstop=()=>resolve(new Blob(chunks,{type:recordedMime}));});
-      const draw=()=>{
-        if(video.paused||video.ended)return;
-        ctx.fillStyle='#000';ctx.fillRect(0,0,w,h);
-        const vw=video.videoWidth,vh=video.videoHeight;let sx=0,sy=0,sw=vw,sh=vh;
-        const target=w/h,source=vw/vh;
-        if(source>target){sw=vh*target;sx=(vw-sw)/2;}else{sh=vw/target;sy=(vh-sh)/2;}
-        ctx.drawImage(video,sx,sy,sw,sh,0,0,w,h);
-        requestAnimationFrame(draw);
+      if(!recorder)throw new Error(`Perangkat tidak bisa memulai encoder video${recorderError?': '+recorderError.message:''}`);
+
+      const blobPromise=new Promise((resolve,reject)=>{
+        recorder.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data);};
+        recorder.onerror=()=>reject(new Error('Perekaman klip gagal di browser.'));
+        recorder.onstop=()=>resolve(new Blob(chunks,{type:recordedMime}));
+      });
+
+      const drawFrame=()=>{
+        // Tetap gambar berkala walau satu frame terlambat. Jangan memutus loop
+        // hanya karena video sempat pause; watchdog di bawah akan melaporkan stall.
+        if(video.readyState<2||!video.videoWidth||!video.videoHeight)return;
+        try{
+          ctx.fillStyle='#000';ctx.fillRect(0,0,w,h);
+          const vw=video.videoWidth,vh=video.videoHeight;
+          const target=w/h,source=vw/vh;
+          let sx=0,sy=0,sw=vw,sh=vh;
+          if(source>target){sw=vh*target;sx=(vw-sw)/2;}
+          else{sh=vw/target;sy=(vh-sh)/2;}
+          ctx.drawImage(video,sx,sy,sw,sh,0,0,w,h);
+        }catch(err){console.warn('Frame video belum siap:',err);}
       };
+
       try{
-        video.pause();video.currentTime=clip.start;
-        await new Promise((resolve,reject)=>{if(Math.abs(video.currentTime-clip.start)<0.05)return resolve();const timer=setTimeout(()=>reject(new Error('Gagal berpindah ke titik klip.')),10000);video.addEventListener('seeked',()=>{clearTimeout(timer);resolve();},{once:true});});
-        // Paint an initial frame before recording starts.
-        ctx.fillStyle='#000';ctx.fillRect(0,0,w,h);
-        const vw=video.videoWidth,vh=video.videoHeight,target=w/h,source=vw/vh;let sx=0,sy=0,sw=vw,sh=vh;if(source>target){sw=vh*target;sx=(vw-sw)/2;}else{sh=vw/target;sy=(vh-sh)/2;}ctx.drawImage(video,sx,sy,sw,sh,0,0,w,h);
-        recorder.start(250);await video.play();draw();
+        video.pause();
+        if(Math.abs(video.currentTime-clip.start)>0.05){
+          const seekPromise=new Promise((resolve,reject)=>{
+            const timer=setTimeout(()=>{cleanup();reject(new Error('Gagal berpindah ke titik awal klip.'));},12000);
+            const done=()=>{cleanup();resolve();};
+            const fail=()=>{cleanup();reject(new Error('Video gagal dibaca saat berpindah waktu.'));};
+            function cleanup(){clearTimeout(timer);video.removeEventListener('seeked',done);video.removeEventListener('error',fail);}
+            video.addEventListener('seeked',done,{once:true});
+            video.addEventListener('error',fail,{once:true});
+          });
+          video.currentTime=clip.start;
+          await seekPromise;
+        }
+        if(video.readyState<2)await waitEvent(video,'loadeddata',12000);
+        drawFrame();
+
+        // Mulai merekam sebelum play agar frame awal tidak hilang.
+        recorder.start(1000);
+        await video.play();
+        drawFrame();
+        drawTimer=setInterval(drawFrame,1000/24);
+
         await new Promise((resolve,reject)=>{
-          const check=()=>{if(video.currentTime>=clip.end||video.ended){video.pause();if(recorder.state==='recording')recorder.stop();resolve();}else if(recorder.state==='recording'){requestAnimationFrame(check);}};
-          video.addEventListener('error',()=>reject(new Error('Video mengalami kesalahan saat diputar.')),{once:true});requestAnimationFrame(check);
+          let lastTime=video.currentTime;
+          let lastAdvance=Date.now();
+          const maxWallTime=Math.max(clip.end-clip.start,1)*2+20000;
+          const startedAt=Date.now();
+          let settled=false;
+          const finish=(err)=>{
+            if(settled)return;
+            settled=true;
+            if(progressTimer){clearInterval(progressTimer);progressTimer=null;}
+            if(err)reject(err);
+            else{
+              video.pause();
+              if(recorder.state==='recording')recorder.stop();
+              resolve();
+            }
+          };
+          progressTimer=setInterval(()=>{
+            const now=Date.now();
+            if(video.error){finish(new Error('File sumber mengalami error saat diekspor.'));return;}
+            const current=video.currentTime;
+            if(current>lastTime+0.025){lastTime=current;lastAdvance=now;}
+            if(current>=clip.end-0.04||video.ended){finish();return;}
+            if(now-lastAdvance>6000){
+              finish(new Error('Pemutaran sumber berhenti sebelum durasi klip selesai. Coba video yang lebih kecil, tetap di tab ini, dan jangan matikan layar.'));
+              return;
+            }
+            if(now-startedAt>maxWallTime){
+              finish(new Error('Ekspor melewati batas waktu. Coba video yang lebih pendek atau turunkan resolusi sumber.'));
+            }
+          },100);
+          video.addEventListener('error',()=>finish(new Error('Video mengalami kesalahan saat diputar.')),{once:true});
         });
+
         const blob=await blobPromise;
-        if(blob.size<1000)throw new Error('Hasil klip kosong. Coba file video lain atau browser Chrome.');
+        const expectedDuration=clip.end-clip.start;
+        if(blob.size<1000)throw new Error('Hasil klip kosong. Coba file video lain.');
         const actualMime=(blob.type||recordedMime).toLowerCase();
-        return {blob,mimeType:actualMime,extension:actualMime.includes('mp4')?'mp4':'webm'};
+        return {blob,mimeType:actualMime,extension:actualMime.includes('mp4')?'mp4':'webm',expectedDuration};
       }finally{
-        if(recorder.state==='recording')recorder.stop();canvasStream.getTracks().forEach(t=>t.stop());if(audioStream)audioStream.getTracks().forEach(t=>t.stop());video.pause();
+        if(drawTimer){clearInterval(drawTimer);drawTimer=null;}
+        if(progressTimer){clearInterval(progressTimer);progressTimer=null;}
+        if(recorder&&recorder.state==='recording')recorder.stop();
+        canvasStream.getTracks().forEach(t=>t.stop());
+        if(audioStream)audioStream.getTracks().forEach(t=>t.stop());
+        video.pause();
       }
     }
     $('exportBtn').addEventListener('click',async()=>{
