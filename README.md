@@ -1,9 +1,9 @@
-# ClipKilat AI Studio v1.0 — Frontend
+# ClipKilat AI Studio v1.0.1 — Frontend
 
 Upload `index.html` to the root of the `clipkilat-ai` GitHub repository and commit. GitHub Pages serves this root `index.html`.
 
-Features carried forward from the tested 0.5.x workflow: video upload/preview, automatic duration-based splitting, manual clip ranges, Whisper transcription + word timestamps, transcript-based highlight suggestions, editable subtitle text/timing, 8 subtitle presets, SRT download, FFmpeg MP4 export, progress polling, and ZIP download.
+Fixes in v1.0.1: automatic splitting skips a final fragment shorter than one second instead of showing a false invalid-range error; invalid/unknown metadata gets a clearer warning; preview frame aspect/crop follows the selected export ratio; subtitle preview sizing, font family/weight, position, and karaoke highlight color are aligned more closely with FFmpeg output.
 
-New in this release: responsive studio visual refresh and JSON project save/restore (the source video is not embedded; reselect the same source when reopening).
+Existing functionality retained: video upload/preview, automatic and manual clip ranges, Whisper transcription + word timestamps, transcript-based highlight suggestions, editable subtitle text/timing, 8 subtitle presets, SRT download, FFmpeg MP4 export, progress polling, and ZIP download. Project JSON save/restore is retained; reselect the source video after reopening a project.
 
 Backend URL defaults to the existing Railway deployment. Keep `GROQ_API_KEY` only in Railway Variables.
